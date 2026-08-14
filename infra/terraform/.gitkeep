@@ -1,0 +1,13 @@
+# Terraform IaC lives here.
+# Provisioned in Phase 0 once cloud accounts are confirmed.
+# Structure:
+#   infra/terraform/
+#     modules/
+#       neon/         — Postgres (Neon branching)
+#       upstash/      — Redis
+#       fly/          — API + Worker deploy targets
+#       r2/           — Object storage (KYC docs)
+#       secrets/      — AWS Secrets Manager resources
+#     environments/
+#       staging/
+#       prod/

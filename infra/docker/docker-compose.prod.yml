@@ -1,0 +1,96 @@
+version: '3.9'
+
+# Local smoke test of the PRODUCTION container images — not for daily dev
+# (use infra/docker/docker-compose.yml for that, which only runs the
+# supporting services and expects you to `pnpm dev` the apps directly).
+#
+# Usage, from the repo root:
+#   docker compose -f infra/docker/docker-compose.prod.yml build
+#   docker compose -f infra/docker/docker-compose.prod.yml up
+#
+# This is the "does the thing I'm about to deploy actually boot" check —
+# run it before every merge to main once Phase 1's CI pipeline exists.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: zedi
+      POSTGRES_PASSWORD: zedi_dev_password
+      POSTGRES_DB: zedi_dev
+    ports:
+      - '5433:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U zedi']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ../..
+      dockerfile: backend/api/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://zedi:zedi_dev_password@postgres:5432/zedi_dev
+      REDIS_URL: redis://redis:6379
+      NODE_ENV: production
+      FRONTEND_URL: http://localhost:5173
+      ADMIN_URL: http://localhost:3002
+    ports:
+      - '3001:3001'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: backend/worker/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://zedi:zedi_dev_password@postgres:5432/zedi_dev
+      REDIS_URL: redis://redis:6379
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ../..
+      dockerfile: frontend/web/Dockerfile
+      args:
+        VITE_API_URL: http://localhost:3001/v1
+    ports:
+      - '5173:80'
+    depends_on:
+      - api
+
+  admin:
+    build:
+      context: ../..
+      dockerfile: frontend/admin/Dockerfile
+    environment:
+      API_URL: http://api:3001/v1
+    ports:
+      - '3002:3002'
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:

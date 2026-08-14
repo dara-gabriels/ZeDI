@@ -1,0 +1,7 @@
+# On-call runbooks live here (wired in Phase 14).
+# Required runbooks per brief §13:
+#   ledger-imbalance.md
+#   webhook-lag.md
+#   provider-outage.md
+#   OTP-undelivered.md
+#   PIN-lockout-mass-event.md

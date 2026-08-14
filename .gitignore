@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+.next/
+apps/web/dist/
+coverage/
+
+# Environment files — NEVER commit these
+.env
+.env.local
+.env.*.local
+
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Keys
+*.pem
+.claude/
+
+# Turbo cache
+.turbo/

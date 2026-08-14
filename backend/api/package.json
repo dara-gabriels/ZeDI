@@ -1,0 +1,62 @@
+{
+  "name": "@zedi/api",
+  "version": "0.0.1",
+  "private": true,
+  "types": "./dist/worker-bootstrap.module.d.ts",
+  "exports": {
+    "./worker-bootstrap.module": {
+      "types": "./dist/worker-bootstrap.module.d.ts",
+      "default": "./dist/worker-bootstrap.module.js"
+    }
+  },
+  "scripts": {
+    "dev": "nest start --watch",
+    "build": "nest build",
+    "start": "node dist/main",
+    "lint": "eslint \"{src,test}/**/*.ts\"",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "clean": "rm -rf dist",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:migrate:prod": "prisma migrate deploy",
+    "db:studio": "prisma studio"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/helmet": "^13.0.2",
+    "@nestjs/bullmq": "^11.0.4",
+    "@nestjs/common": "^11.1.19",
+    "@nestjs/config": "^4.0.4",
+    "@nestjs/core": "^11.1.19",
+    "@nestjs/platform-fastify": "^11.1.19",
+    "@nestjs/terminus": "^11.1.1",
+    "@nestjs/throttler": "^6.5.0",
+    "@opentelemetry/auto-instrumentations-node": "^0.75.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.218.0",
+    "@opentelemetry/sdk-node": "^0.218.0",
+    "@prisma/client": "^5.16.0",
+    "@sentry/nestjs": "^10.49.0",
+    "@sentry/node": "^10.49.0",
+    "@zedi/shared-types": "workspace:*",
+    "argon2": "^0.41.0",
+    "bullmq": "^5.74.1",
+    "fastify": "^5.8.5",
+    "fastify-plugin": "^5.1.0",
+    "ioredis": "^5.4.0",
+    "jose": "^5.6.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.21",
+    "@nestjs/testing": "^11.1.19",
+    "@types/node": "^20.14.0",
+    "prisma": "^5.16.0",
+    "tsconfig-paths": "^4.2.0",
+    "typescript": "^5.4.0",
+    "vitest": "^2.0.0"
+  }
+}

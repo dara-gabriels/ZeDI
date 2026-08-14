@@ -1,0 +1,17 @@
+Copyright © 2026 ZeDI (Zedi Pay). All Rights Reserved.
+
+This software and associated documentation files (the "Software") are the
+proprietary and confidential property of ZeDI. Unauthorized copying,
+distribution, modification, public display, or public performance of this
+Software, via any medium, is strictly prohibited without prior written
+permission.
+
+No license, express or implied, to any intellectual property rights is
+granted by this document.
+
+This is a placeholder notice reflecting the codebase's current status as a
+private, closed-source commercial product. It has not been reviewed by
+legal counsel — replace it with your organization's actual license terms
+(and update `package.json`'s `private: true` / any registry-publishing
+configuration to match) before this repository is shared outside the team
+that owns it.

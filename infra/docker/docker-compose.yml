@@ -1,0 +1,51 @@
+version: '3.9'
+
+# ZeDI local development stack
+# Start with: docker compose -f infra/docker/docker-compose.yml up -d
+#
+# Services:
+#   postgres  — PostgreSQL 16 (Neon-compatible)
+#   redis     — Redis 7 (Upstash-compatible)
+#   mailhog   — catches outbound email in dev (replace Resend)
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: zedi_postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zedi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zedi_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-zedi_dev}
+    ports:
+      - '5433:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-zedi}']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: zedi_redis
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: zedi_mailhog
+    ports:
+      - '1025:1025'   # SMTP (point Resend-local at this)
+      - '8025:8025'   # Web UI — open http://localhost:8025
+
+volumes:
+  postgres_data:
+  redis_data:

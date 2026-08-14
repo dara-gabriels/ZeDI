@@ -1,0 +1,775 @@
+// ZeDI — Prisma schema
+// ORM boundary rule (ADR-001):
+//   This file owns all non-money tables.
+//   Any table that writes ledger_entries or derives wallet/expense balances
+//   uses Drizzle instead — see packages/ledger/.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth & Identity ────────────────────────────────────────────────────────
+
+model User {
+  id           String    @id @default(cuid())
+  phone        String    @unique
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  pinHash      String?   @map("pin_hash")
+  kycLevel     Int       @default(0) @map("kyc_level")
+  status       UserStatus @default(ACTIVE)
+  lockedUntil  DateTime? @map("locked_until")
+  pinFailCount Int       @default(0) @map("pin_fail_count")
+  isAdmin      Boolean   @default(false) @map("is_admin")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  profile               UserProfile?
+  pii                   UserPii?
+  devices               Device[]
+  sessions              Session[]
+  webAuthnCredentials   WebAuthnCredential[]
+  identityVerifications IdentityVerification[]
+  virtualAccount        VirtualAccount?
+  wallet                Wallet?
+  expenses              Expense[]
+  transactions          Transaction[]
+  recurringBills        RecurringBill[]
+  savingsPlans          SavingsPlan[]
+  treeMembers           TreeMember[]
+  treeAllocators        TreeAllocator[]  @relation("ReceivedAllocations")
+  agentSettings         AgentSettings?
+  agentSuggestions      AgentSuggestion[]
+  agentActions          AgentAction[]
+  referralCode          ReferralCode?
+  referralsAsReferrer   ReferralUse[]  @relation("Referrer")
+  referralsAsReferred   ReferralUse?   @relation("Referred")
+  cashbackEvents        CashbackEvent[]
+  notifications         Notification[]
+  sentConnections       Connection[]   @relation("SentConnections")
+  receivedConnections   Connection[]   @relation("ReceivedConnections")
+  socialLinks         SocialLink[]
+  supportTickets      SupportTicket[]
+
+  @@map("users")
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  CLOSED
+}
+
+model UserProfile {
+  id             String   @id @default(cuid())
+  userId         String   @unique @map("user_id")
+  fullName       String   @map("full_name")
+  dob            DateTime?
+  gender         String?
+  occupation     String?
+  employerName   String?  @map("employer_name")
+  incomeRange    String?  @map("income_range")
+  financialGoals Json?    @map("financial_goals")
+  avatarUrl      String?  @map("avatar_url")
+  // Level 2 address fields
+  address        String?
+  city           String?
+  state          String?
+  postalCode     String?  @map("postal_code")
+  // Level 2 next of kin
+  nextOfKinName         String?  @map("next_of_kin_name")
+  nextOfKinPhone        String?  @map("next_of_kin_phone")
+  nextOfKinRelationship String?  @map("next_of_kin_relationship")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+/// PII table — NIN, BVN, Gov ID stored AES-256-GCM encrypted.
+/// NEVER SELECT * from this table. Always name columns explicitly.
+/// Decryption requires a justified ops role and is audit-logged.
+model UserPii {
+  id             String  @id @default(cuid())
+  userId         String  @unique @map("user_id")
+  // Encrypted values: "<iv_hex>:<ciphertext_hex>" format
+  ninEnc         String? @map("nin_enc")
+  bvnEnc         String? @map("bvn_enc")
+  govIdType      String? @map("gov_id_type")
+  govIdNumberEnc String? @map("gov_id_number_enc")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_pii")
+}
+
+model Device {
+  id          String    @id @default(cuid())
+  userId      String    @map("user_id")
+  deviceId    String    @unique @map("device_id")
+  fingerprint String
+  platform    String    // web | ios | android
+  userAgent   String?   @map("user_agent")
+  lastSeen    DateTime  @default(now()) @map("last_seen")
+  trustedAt   DateTime? @map("trusted_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions Session[]
+
+  @@map("devices")
+}
+
+model Session {
+  id               String    @id @default(cuid())
+  userId           String    @map("user_id")
+  deviceId         String    @map("device_id")
+  refreshTokenHash String    @unique @map("refresh_token_hash")
+  rotatedFrom      String?   @map("rotated_from")
+  issuedAt         DateTime  @default(now()) @map("issued_at")
+  expiredAt        DateTime  @map("expired_at")
+  revokedAt        DateTime? @map("revoked_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model WebAuthnCredential {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  credentialId String @unique @map("credential_id")
+  publicKey   String   @map("public_key") // base64url encoded
+  counter     Int      @default(0)
+  deviceName  String?  @map("device_name")
+  createdAt   DateTime @default(now()) @map("created_at")
+  lastUsedAt  DateTime @default(now()) @map("last_used_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("webauthn_credentials")
+}
+
+model IdentityVerification {
+  id              String                  @id @default(cuid())
+  userId          String                  @map("user_id")
+  provider        String                  // dojah | prembly | smile_identity
+  reference       String                  @unique
+  checkType       VerificationCheckType   @map("check_type")
+  status          VerificationStatus      @default(PENDING)
+  rawResponseJsonb Json?                  @map("raw_response_jsonb")
+  verifiedAt      DateTime?               @map("verified_at")
+  createdAt       DateTime                @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("identity_verifications")
+}
+
+enum VerificationCheckType {
+  NIN
+  BVN
+  LIVENESS
+  FACE_MATCH
+  PEP
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  FAILED
+}
+
+// ─── Wallet & virtual accounts ──────────────────────────────────────────────
+
+model VirtualAccount {
+  id            String   @id @default(cuid())
+  userId        String   @unique @map("user_id")
+  accountNumber String   @map("account_number")
+  bankName      String   @map("bank_name")
+  bankCode      String   @map("bank_code")
+  provider      String   // paystack | monnify
+  providerRef   String   @map("provider_ref")
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet Wallet?
+
+  @@map("virtual_accounts")
+}
+
+model Wallet {
+  id               String   @id @default(cuid())
+  userId           String   @unique @map("user_id")
+  virtualAccountId String?  @unique @map("virtual_account_id")
+  unallocatedKobo  BigInt   @default(0) @map("unallocated_kobo")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  virtualAccount VirtualAccount? @relation(fields: [virtualAccountId], references: [id])
+  expenses       Expense[]
+
+  @@map("wallets")
+}
+
+// ─── Expenses ────────────────────────────────────────────────────────────────
+
+model Expense {
+  id                 String        @id @default(cuid())
+  walletId           String        @map("wallet_id")
+  userId             String        @map("user_id")
+  name               String
+  icon               String
+  isSystem           Boolean       @default(false) @map("is_system")
+  isDeletable        Boolean       @default(true) @map("is_deletable")
+  status             ExpenseStatus @default(ACTIVE)
+  allocPeriodDays    Int           @default(30) @map("alloc_period_days")
+  cycleStartDate     DateTime      @map("cycle_start_date")
+  balanceKobo        BigInt        @default(0) @map("balance_kobo")
+  spentThisCycleKobo BigInt        @default(0) @map("spent_this_cycle_kobo")
+  spentTodayKobo     BigInt        @default(0) @map("spent_today_kobo")
+  dailyLimitKobo     BigInt?       @map("daily_limit_kobo")
+  totalLimitKobo     BigInt?       @map("total_limit_kobo")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+
+  wallet         Wallet          @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   Transaction[]
+  recurringBills RecurringBill[]
+  linkedPlans    SavingsPlan[]   @relation("LinkedPlans")
+  treeMembers    TreeMember[]    @relation("TreeExpenseMembers")
+
+  @@index([walletId])
+  @@index([userId])
+  @@map("expenses")
+}
+
+enum ExpenseStatus {
+  ACTIVE
+  PAUSED
+  EXPIRED
+}
+
+// ─── Double-entry ledger ─────────────────────────────────────────────────────
+// §2.15: every balance write is accompanied by balanced ledger entries.
+// Managed here for migrations; heavy reads go through raw SQL / Drizzle.
+
+model LedgerAccount {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  /// wallet_unallocated | expense | suspense | external
+  type        String
+  /// walletId for wallet_unallocated; expenseId for expense; etc.
+  referenceId String   @map("reference_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  entries LedgerEntry[]
+
+  @@unique([type, referenceId])
+  @@index([userId])
+  @@map("ledger_accounts")
+}
+
+model LedgerTransaction {
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  /// allocation | spend | funding | reversal
+  type           String
+  idempotencyKey String   @unique @map("idempotency_key")
+  description    String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  entries LedgerEntry[]
+
+  @@index([userId])
+  @@map("ledger_transactions")
+}
+
+model LedgerEntry {
+  id                  String         @id @default(cuid())
+  ledgerTransactionId String         @map("ledger_transaction_id")
+  accountId           String         @map("account_id")
+  direction           EntryDirection
+  amountKobo          BigInt         @map("amount_kobo")
+  createdAt           DateTime       @default(now()) @map("created_at")
+
+  ledgerTransaction LedgerTransaction @relation(fields: [ledgerTransactionId], references: [id])
+  ledgerAccount     LedgerAccount     @relation(fields: [accountId], references: [id])
+
+  @@index([accountId])
+  @@index([ledgerTransactionId])
+  @@map("ledger_entries")
+}
+
+enum EntryDirection {
+  DEBIT
+  CREDIT
+}
+
+// ─── Transactions & activity ─────────────────────────────────────────────────
+
+model Transaction {
+  id             String            @id @default(cuid())
+  userId         String            @map("user_id")
+  expenseId      String?           @map("expense_id")
+  type           TransactionType
+  status         TransactionStatus @default(PENDING)
+  amountKobo     BigInt            @map("amount_kobo")
+  description    String
+  /// Recipient account number for outbound transfers
+  recipientAccount String?         @map("recipient_account")
+  recipientBank    String?         @map("recipient_bank")
+  recipientName    String?         @map("recipient_name")
+  /// Provider reference (Paystack transfer_code, etc.)
+  providerRef    String?           @unique @map("provider_ref")
+  idempotencyKey String            @unique @map("idempotency_key")
+  failureReason  String?           @map("failure_reason")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expense Expense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([expenseId])
+  @@map("transactions")
+}
+
+enum TransactionType {
+  FUNDING
+  ALLOCATION
+  SPEND
+  BILL_PAYMENT
+  REVERSAL
+}
+
+enum TransactionStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REVERSED
+}
+
+// ─── Recurring bills ─────────────────────────────────────────────────────────
+
+model RecurringBill {
+  id           String   @id @default(cuid())
+  userId       String   @map("user_id")
+  expenseId    String   @map("expense_id")
+  serviceId    String   @map("service_id")    // netflix | dstv | airtime | …
+  billerCode   String   @map("biller_code")   // provider-specific code
+  customerId   String   @map("customer_id")   // email / meter / phone / card no.
+  planCode     String?  @map("plan_code")     // for fixed-plan services
+  amountKobo   BigInt   @map("amount_kobo")   // 0 = use plan amount
+  description  String                          // service name
+  autoPayEnabled Boolean @default(false) @map("auto_pay_enabled")
+  nextDueDate  DateTime? @map("next_due_date")
+  lastPaidAt   DateTime? @map("last_paid_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("recurring_bills")
+}
+
+// ─── Tree (delegated spending) ───────────────────────────────────────────────
+
+/// A person the user allocates money to from their Tree expense.
+/// Tree members do NOT have their own ZeDI account (§2.3).
+model TreeMember {
+  id              String           @id @default(cuid())
+  userId          String           @map("user_id")           // owner
+  treeExpenseId   String           @map("tree_expense_id")   // the Tree system expense
+  name            String
+  relationship    String
+  allocatedKobo   BigInt           @default(0) @map("allocated_kobo")
+  spentKobo       BigInt           @default(0) @map("spent_kobo")
+  status          TreeMemberStatus @default(ACTIVE)
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  treeExpense Expense @relation("TreeExpenseMembers", fields: [treeExpenseId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("tree_members")
+}
+
+enum TreeMemberStatus {
+  ACTIVE
+  PAUSED
+}
+
+/// Someone outside the user who has allocated into the user's wallet from their own Tree expense.
+model TreeAllocator {
+  id              String   @id @default(cuid())
+  recipientUserId String   @map("recipient_user_id")  // who received
+  allocatorName   String   @map("allocator_name")
+  allocatorRelationship String @map("allocator_relationship")
+  totalAllocatedKobo BigInt @default(0) @map("total_allocated_kobo")
+  lastAllocatedAt DateTime? @map("last_allocated_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  recipient User @relation("ReceivedAllocations", fields: [recipientUserId], references: [id], onDelete: Cascade)
+
+  @@index([recipientUserId])
+  @@map("tree_allocators")
+}
+
+// ─── Savings plans ───────────────────────────────────────────────────────────
+
+model SavingsPlan {
+  id                      String            @id @default(cuid())
+  userId                  String            @map("user_id")
+  name                    String
+  targetKobo              BigInt            @map("target_kobo")
+  balanceKobo             BigInt            @default(0) @map("balance_kobo")
+  contributionAmountKobo  BigInt            @map("contribution_amount_kobo")
+  contributionFreqDays    Int               @map("contribution_freq_days")  // 30|90|180|365
+  linkedExpenseId         String?           @map("linked_expense_id")
+  // User preference for maturity payout when there's no linkedExpenseId:
+  // true  → credit wallet.unallocatedKobo directly (user allocates manually)
+  // false → auto-create/reuse a destination expense (existing behavior, default)
+  // NOTE: an explicit linkedExpenseId always wins regardless of this flag.
+  payoutToWallet          Boolean           @default(false) @map("payout_to_wallet")
+  autoDestExpenseId       String?           @map("auto_dest_expense_id")    // created if no linked
+  maturityDate            DateTime          @map("maturity_date")
+  autoRenew               Boolean           @default(false) @map("auto_renew")
+  status                  SavingsPlanStatus @default(ACTIVE)
+  nextContributionDate    DateTime?         @map("next_contribution_date")
+  lastContributedAt       DateTime?         @map("last_contributed_at")
+  createdAt               DateTime          @default(now()) @map("created_at")
+  updatedAt               DateTime          @updatedAt @map("updated_at")
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  linkedExpense Expense? @relation("LinkedPlans", fields: [linkedExpenseId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([status, maturityDate])
+  @@map("savings_plans")
+}
+
+enum SavingsPlanStatus {
+  ACTIVE
+  PAUSED
+  MATURED
+  CANCELLED
+}
+
+// ─── Agent ───────────────────────────────────────────────────────────────────
+
+model AgentSettings {
+  id              String   @id @default(cuid())
+  userId          String   @unique @map("user_id")
+  enabled         Boolean  @default(true)
+  autoAllocate    Boolean  @default(false) @map("auto_allocate")
+  autoFundBills   Boolean  @default(false) @map("auto_fund_bills")
+  autoPayServices Boolean  @default(false) @map("auto_pay_services")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("agent_settings")
+}
+
+model AgentSuggestion {
+  id                    String                  @id @default(cuid())
+  userId                String                  @map("user_id")
+  type                  AgentSuggestionType
+  title                 String
+  reason                String
+  impact                String
+  reversible            Boolean                 @default(true)
+  priority              AgentSuggestionPriority @default(MEDIUM)
+  status                AgentSuggestionStatus   @default(PENDING)
+  metadata              Json?
+  executedAt            DateTime?               @map("executed_at")
+  reversibilityDeadline DateTime?               @map("reversibility_deadline")
+  reversedAt            DateTime?               @map("reversed_at")
+  createdAt             DateTime                @default(now()) @map("created_at")
+
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  actions AgentAction[]
+
+  @@index([userId, status])
+  @@map("agent_suggestions")
+}
+
+enum AgentSuggestionType {
+  REALLOCATE_EXPENSE
+  ALLOCATE_UNALLOCATED
+  BILL_REMINDER
+  LINK_SAVINGS_EXPENSE
+}
+
+enum AgentSuggestionPriority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum AgentSuggestionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXECUTED
+  REVERSED
+}
+
+model AgentAction {
+  id                    String    @id @default(cuid())
+  userId                String    @map("user_id")
+  suggestionId          String    @map("suggestion_id")
+  type                  String
+  description           String
+  beforeStateJsonb      Json      @map("before_state_jsonb")
+  afterStateJsonb       Json?     @map("after_state_jsonb")
+  amountKobo            BigInt?   @map("amount_kobo")
+  reversible            Boolean   @default(true)
+  reversibilityDeadline DateTime? @map("reversibility_deadline")
+  reversedAt            DateTime? @map("reversed_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  suggestion AgentSuggestion @relation(fields: [suggestionId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("agent_actions")
+}
+
+// ─── Webhook idempotency ─────────────────────────────────────────────────────
+
+model ProcessedWebhook {
+  id         String   @id @default(cuid())
+  provider   String   // paystack | monnify
+  reference  String   @unique
+  eventType  String   @map("event_type")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@map("processed_webhooks")
+}
+
+// ─── Rewards & Referrals ────────────────────────────────────────────────────
+
+model ReferralCode {
+  id          String        @id @default(cuid())
+  userId      String        @unique @map("user_id")
+  code        String        @unique
+  usageCount  Int           @default(0) @map("usage_count")
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  uses        ReferralUse[]
+
+  @@map("referral_codes")
+}
+
+model ReferralUse {
+  id                    String   @id @default(cuid())
+  codeId                String   @map("code_id")
+  referrerId            String   @map("referrer_id")
+  referredUserId        String   @unique @map("referred_user_id")
+  commissionWindowEndsAt DateTime @map("commission_window_ends_at")
+  totalCommissionEarnedKobo BigInt @default(0) @map("total_commission_earned_kobo")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  code       ReferralCode @relation(fields: [codeId], references: [id], onDelete: Cascade)
+  referrer   User         @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  referred   User         @relation("Referred", fields: [referredUserId], references: [id], onDelete: Cascade)
+
+  @@map("referral_uses")
+}
+
+enum CashbackEventType {
+  BILL_CASHBACK
+  REFERRAL_COMMISSION
+}
+
+model CashbackEvent {
+  id           String            @id @default(cuid())
+  userId       String            @map("user_id")
+  transactionId String?          @unique @map("transaction_id")
+  amountKobo   BigInt            @map("amount_kobo")
+  type         CashbackEventType
+  redeemedAt   DateTime?         @map("redeemed_at")
+  createdAt    DateTime          @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, redeemedAt])
+  @@map("cashback_events")
+}
+
+// ─── Notifications ───────────────────────────────────────────────────────────
+
+enum NotificationType {
+  DEPOSIT
+  RED_ZONE
+  SAVINGS_MATURITY
+  AGENT_SUGGESTION
+  BILL_DUE
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  userId      String           @map("user_id")
+  title       String
+  body        String
+  type        NotificationType
+  refId       String?          @map("ref_id")  // transactionId, suggestionId, etc.
+  read        Boolean          @default(false)
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+// ─── Connections & Social Links ─────────────────────────────────────────────
+
+enum ConnectionStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  BLOCKED
+}
+
+enum SocialPlatform {
+  LINKEDIN
+  X
+  INSTAGRAM
+  UPWORK
+}
+
+model Connection {
+  id          String           @id @default(cuid())
+  requesterId String           @map("requester_id")
+  recipientId String           @map("recipient_id")
+  status      ConnectionStatus @default(PENDING)
+  message     String?          // Optional message with request
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  requester User @relation("SentConnections", fields: [requesterId], references: [id], onDelete: Cascade)
+  recipient User @relation("ReceivedConnections", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, recipientId])
+  @@index([recipientId, status])
+  @@index([requesterId, status])
+  @@map("connections")
+}
+
+model SocialLink {
+  id           String       @id @default(cuid())
+  userId       String       @map("user_id")
+  platform     SocialPlatform
+  platformUserId String     @map("platform_user_id")  // ID from the platform
+  username     String?      // Display username/handle
+  profileUrl   String?      @map("profile_url")
+  isPublic     Boolean      @default(true) @map("is_public")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, platform])
+  @@index([userId])
+  @@index([platform])
+  @@map("social_links")
+}
+
+// ─── Audit log (append-only) ────────────────────────────────────────────────
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?  @map("actor_user_id")
+  action      String
+  entity      String
+  entityId    String   @map("entity_id")
+  beforeJsonb Json?    @map("before_jsonb")
+  afterJsonb  Json?    @map("after_jsonb")
+  ip          String?
+  deviceId    String?  @map("device_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("audit_log")
+}
+
+// ─── Support Tickets ────────────────────────────────────────────────────────
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TicketCategory {
+  ACCOUNT
+  TRANSACTION
+  BILL_PAYMENT
+  KYC
+  SECURITY
+  BUG
+  FEATURE_REQUEST
+  OTHER
+}
+
+model SupportTicket {
+  id          String        @id @default(cuid())
+  userId      String        @map("user_id")
+  subject     String
+  description String
+  category    TicketCategory
+  priority    TicketPriority @default(MEDIUM)
+  status      TicketStatus   @default(OPEN)
+  assignedTo  String?       @map("assigned_to")  // Admin user ID
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+  resolvedAt  DateTime?     @map("resolved_at")
+
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replies TicketReply[]
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("support_tickets")
+}
+
+model TicketReply {
+  id        String   @id @default(cuid())
+  ticketId  String   @map("ticket_id")
+  userId    String   @map("user_id")  // Who replied (user or admin)
+  message   String
+  isStaff   Boolean  @default(false) @map("is_staff")  // True if admin reply
+  createdAt DateTime @default(now()) @map("created_at")
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_replies")
+}
