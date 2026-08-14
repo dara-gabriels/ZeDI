@@ -33,3 +33,4 @@ Thumbs.db
 
 # Turbo cache
 .turbo/
+*:Zone.Identifier
