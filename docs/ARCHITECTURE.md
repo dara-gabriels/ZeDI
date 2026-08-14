@@ -13,7 +13,7 @@ These aren't aspirational — they're enforced in code, verified during this reb
 
 1. **Kobo-integer money, one conversion boundary.** All money is a `bigint` count of kobo.
    Naira-string conversion happens only at the presentation edge (`@zedi/money`, though see
-   §9.3 — it's under-adopted in the backend today).
+   §9.3 — it's under-adopted in the backend today-10-08-26).
 2. **Double-entry ledger is the source of truth; balance columns are a cache.**
    `LedgerAccount`/`LedgerTransaction`/`LedgerEntry` record every money movement as a
    DEBIT/CREDIT pair. `Wallet.unallocatedKobo`, `Expense.balanceKobo`, etc. are fast-read
